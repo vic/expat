@@ -207,7 +207,8 @@ defmodule Expat.Macro do
 
   @doc "Mark variables in pattern that are not used in guards" && false
   defp mark_non_guarded(pattern) do
-    vars_in_guards = pattern |> pattern_guard |> ast_variables
+    vars_in_guards =
+      pattern |> pattern_guard |> ast_variables |> Enum.map(fn {n, _, c} -> {n, c} end)
 
     value =
       pattern |> pattern_value
@@ -216,7 +217,7 @@ defmodule Expat.Macro do
           v
 
         v = {n, m, c} when is_atom(n) and is_atom(c) ->
-          unless Enum.member?(vars_in_guards, v) do
+          unless Enum.member?(vars_in_guards, {n, c}) do
             {n, [underable: true] ++ m, c}
           else
             v
