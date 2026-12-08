@@ -134,7 +134,10 @@ defmodule Expat.Macro do
   defp expand_calls_collect({ast, {true, initial}}, opts) do
     env = Keyword.get(opts, :_, []) |> Keyword.get(:env, __ENV__)
 
-    Macro.traverse(ast, {false, initial}, fn x, y -> {x, y} end, fn
+    Macro.traverse(ast, {false, initial}, &hide_binary_spec/2, fn
+      {:"::", [{:hidden_spec, spec} | m], [value]}, y ->
+        {{:"::", m, [value, spec]}, y}
+
       x = {c, m, args}, y = {_, acc} when is_list(args) ->
         if to_string(c) =~ ~R/^[a-z]/ do
           expat_opts = [_: [escape: true]]
@@ -169,6 +172,14 @@ defmodule Expat.Macro do
     end)
     |> expand_calls_collect(opts)
   end
+
+  # Binary segment specs like `binary-size(2)` are not pattern calls,
+  # so keep them out of the traversal and put them back afterwards.
+  defp hide_binary_spec({:"::", m, [value, spec]}, y) do
+    {{:"::", [hidden_spec: spec] ++ m, [value]}, y}
+  end
+
+  defp hide_binary_spec(x, y), do: {x, y}
 
   defp collect_guard({:when, _, [expr, guard]}, prev) do
     {expr, and_guard(prev, guard)}
@@ -205,15 +216,36 @@ defmodule Expat.Macro do
     end)
   end
 
-  @doc "Mark variables in pattern that are not used in guards" && false
+  @doc "Mark type names in binary segment specs so they are not taken as variables" && false
+  defp mark_binary_specs(pattern) do
+    Macro.prewalk(pattern, fn
+      {:"::", m, [value, spec]} -> {:"::", m, [value, mark_spec(spec)]}
+      x -> x
+    end)
+  end
+
+  defp mark_spec({:-, m, [a, b]}), do: {:-, m, [mark_spec(a), mark_spec(b)]}
+
+  defp mark_spec({a, m, c}) when is_atom(a) and is_atom(c) do
+    {a, [binary_spec: true] ++ m, c}
+  end
+
+  # size(n), unit(8), literal sizes: variables inside them are real ones
+  defp mark_spec(spec), do: spec
+
+  @doc "Mark variables in pattern that are not used in guards or binary sizes" && false
   defp mark_non_guarded(pattern) do
     vars_in_guards =
-      pattern |> pattern_guard |> ast_variables |> Enum.map(fn {n, _, c} -> {n, c} end)
+      (ast_variables(pattern_guard(pattern)) ++ spec_variables(pattern_value(pattern)))
+      |> Enum.map(fn {n, _, c} -> {n, c} end)
 
     value =
       pattern |> pattern_value
       |> Macro.prewalk(fn
         v = {_, [{:underable, true} | _], _} ->
+          v
+
+        v = {_, [{:binary_spec, true} | _], _} ->
           v
 
         v = {n, m, c} when is_atom(n) and is_atom(c) ->
@@ -233,6 +265,9 @@ defmodule Expat.Macro do
   @doc "Marks all variables with the name they can be bound to" && false
   defp mark_bindable(pattern) do
     Macro.prewalk(pattern, fn
+      v = {_, [{:binary_spec, true} | _], _} ->
+        v
+
       {a, m, c} when is_atom(a) and is_atom(c) ->
         if to_string(a) =~ ~r/^_/ do
           {a, m, c}
@@ -255,6 +290,16 @@ defmodule Expat.Macro do
       end)
 
     acc |> Stream.uniq_by(fn {a, _, _} -> a end) |> Enum.reverse()
+  end
+
+  defp spec_variables(ast) do
+    {_, acc} =
+      Macro.prewalk(ast, [], fn
+        x = {:"::", _, [_, spec]}, acc -> {x, ast_variables(spec) ++ acc}
+        x, acc -> {x, acc}
+      end)
+
+    Enum.reject(acc, fn {_, m, _} -> m[:binary_spec] end)
   end
 
   defp bind(pattern, binds) do
@@ -526,7 +571,7 @@ defmodule Expat.Macro do
 
   defp define_simple_pattern(defm, pattern) do
     name = pattern_name(pattern)
-    bindable = pattern |> mark_non_guarded |> mark_bindable
+    bindable = pattern |> mark_binary_specs |> mark_non_guarded |> mark_bindable
     escaped = bindable |> Macro.escape()
 
     opts =
