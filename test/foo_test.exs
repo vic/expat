@@ -10,7 +10,7 @@ defmodule Expat.FooTest do
   end
 
   test "constructor with non matching guard" do
-    assert_raise CaseClauseError, ~R/no case clause matching: {1, 2}/, fn ->
+    assert_raise CaseClauseError, ~r/no case clause matching:\s+\{1, 2\}/, fn ->
       t2(1, 2, _: [build: true])
     end
   end
