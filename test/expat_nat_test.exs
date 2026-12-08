@@ -31,7 +31,7 @@ defmodule Expat.NatTest do
   end
 
   test "succ takes only nats" do
-    assert_raise MatchError, ~r/no match of right hand side value: 99/, fn ->
+    assert_raise MatchError, ~r/no match of right hand side value:\s+99/, fn ->
       succ(99)
     end
   end

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+##### Bug Fixes
+
+  * Binary segment specs like `binary-size(2)` or `size(len)` can be used in patterns (#5).
+  * Guarded variables were replaced by `_` on newer Elixir versions.
+
 ## v1.0.5
 
 ##### Enhancements
